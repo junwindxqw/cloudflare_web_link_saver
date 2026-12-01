@@ -108,6 +108,7 @@
         <div class="topbar-right">
           <span id="user-email" class="user-email"></span>
           <button id="btn-add" class="btn-ghost btn-add" type="button">＋ 添加</button>
+          <button id="btn-backup" class="btn-ghost" type="button" title="导出 / 导入数据">备份</button>
           <button id="btn-passwd" class="btn-ghost" type="button">修改密码</button>
           <button id="btn-theme" class="btn-ghost btn-theme" type="button" title="切换深色 / 浅色模式" aria-label="切换深色 / 浅色模式">🌙</button>
           <button id="btn-logout" class="btn-ghost">退出</button>
@@ -210,8 +211,6 @@
   <div id="add-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
     <div class="modal-card modal-card-add">
       <h3 class="modal-title" id="add-modal-title">添加收藏</h3>
-    <div class="modal-card modal-card-add">
-      <h3 class="modal-title">添加收藏</h3>
       <div class="add-tabs" id="add-tabs" role="tablist">
         <button type="button" class="active" data-add="link" role="tab">🌐 网站</button>
         <button type="button" data-add="article" role="tab">📄 文章</button>
@@ -230,7 +229,7 @@
         </div>
         <div class="form-row">
           <label for="add-link-note">备注（可选）</label>
-          <input id="add-link-note" type="text" placeholder="如：待读、设计参考" maxlength="100" />
+          <input id="add-link-note" type="text" placeholder="如：待读、设计参考" maxlength="200" />
         </div>
       </div>
 
@@ -245,7 +244,7 @@
         </div>
         <div class="form-row">
           <label for="add-art-note">备注（可选）</label>
-          <input id="add-art-note" type="text" placeholder="如：待读、设计参考" maxlength="100" />
+          <input id="add-art-note" type="text" placeholder="如：待读、设计参考" maxlength="200" />
         </div>
         <p class="add-pane-hint">按「文章」归类，不按域名自动判定；保存时自动补一条所属网站的记录。</p>
       </div>
@@ -261,7 +260,7 @@
         </div>
         <div class="form-row">
           <label for="add-text-note">备注（可选）</label>
-          <input id="add-text-note" type="text" placeholder="如：待读、设计参考" maxlength="100" />
+          <input id="add-text-note" type="text" placeholder="如：待读、设计参考" maxlength="200" />
         </div>
       </div>
 
@@ -281,7 +280,7 @@
         </div>
         <div class="form-row">
           <label for="add-img-note">备注（可选）</label>
-          <input id="add-img-note" type="text" placeholder="如：待读、设计参考" maxlength="100" />
+          <input id="add-img-note" type="text" placeholder="如：待读、设计参考" maxlength="200" />
         </div>
       </div>
 
@@ -289,6 +288,23 @@
       <div class="modal-actions">
         <button id="btn-add-cancel" class="btn-ghost" type="button">取消</button>
         <button id="btn-add-save" class="btn-primary btn-pw-save" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 备份弹窗：导出 / 导入 -->
+  <div id="backup-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
+    <div class="modal-card">
+      <h3 id="backup-modal-title" class="modal-title">备份 / 迁移</h3>
+      <p class="backup-hint">导出文件包含全部网站、文章与纯文本；已转存图片的二进制不包含在内。</p>
+      <div class="backup-actions">
+        <button id="btn-export-json" type="button" class="btn-primary">⬇ 导出全部数据（JSON）</button>
+        <button id="btn-import" type="button" class="btn-ghost">⬆ 从导出文件导入</button>
+        <input id="import-file" type="file" accept="application/json,.json" class="hidden" />
+      </div>
+      <div id="backup-msg" class="login-status" role="alert"></div>
+      <div class="modal-actions">
+        <button id="btn-backup-close" class="btn-ghost" type="button">关闭</button>
       </div>
     </div>
   </div>

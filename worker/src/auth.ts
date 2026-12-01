@@ -314,6 +314,17 @@ authRoutes.post('/change-password', requireAuth, async (c) => {
 
 // ---- 当前用户 ----
 
+// 登出吊销：把吊销锚点提到当前时间，作废此前签发的所有令牌（含扩展端）。
+// 对无密码账号同样生效：该列从 NULL 变为有值后，requireAuth 的吊销检查开始启用。
+authRoutes.post('/revoke', requireAuth, async (c) => {
+  const r = await c.env.DB.prepare(
+    "UPDATE users SET password_changed_at = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?",
+  )
+    .bind(c.get('userId'))
+    .run();
+  return c.json({ ok: true, revoked: Boolean(r.meta.changes) });
+});
+
 authRoutes.get('/me', requireAuth, async (c) => {
   const userId = c.get('userId');
   // 用户信息与两类计数互不依赖，并行查询

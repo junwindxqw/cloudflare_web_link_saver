@@ -118,8 +118,19 @@ async function saveImage(srcUrl, pageUrl, pageTitle) {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_SAVE) return;
+  await smartSave(info, tab);
+});
 
-  // 智能保存：按右键对象决定保存什么（图片 > 选中文本 > 链接/页面）
+// 快捷键（Alt+S）：直接保存当前页，等价于右键页面空白处收藏
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== 'save-current-page') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab) return;
+  await saveUrl(tab.url || '', tab.title || '');
+});
+
+// 智能保存：按右键对象决定保存什么（图片 > 选中文本 > 链接/页面）
+async function smartSave(info, tab) {
   if (info.mediaType === 'image' && info.srcUrl) {
     await saveImage(info.srcUrl, info.pageUrl || tab?.url || '', tab?.title || '');
     return;
@@ -148,7 +159,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     }
   }
   await saveUrl(url, title);
-});
+}
 
 // 弹窗请求：直接复用保存逻辑与角标反馈；回传真实保存结果，弹窗据此提示成败
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

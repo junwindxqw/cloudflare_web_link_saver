@@ -5,6 +5,8 @@ import { authRoutes } from './auth';
 import { linkRoutes } from './links';
 import { snippetRoutes } from './snippets';
 import { ssoRoutes } from './sso';
+import { backupRoutes } from './backup';
+import { faviconRoutes } from './favicon';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -42,6 +44,8 @@ app.route('/api/auth', authRoutes);
 app.route('/api/links', linkRoutes);
 app.route('/api/snippets', snippetRoutes);
 app.route('/api/sso', ssoRoutes);
+app.route('/api/backup', backupRoutes);
+app.route('/api/favicon', faviconRoutes);
 
 app.get('/api/health', (c) => c.json({ ok: true, time: new Date().toISOString() }));
 

@@ -19,6 +19,14 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   reset_at INTEGER NOT NULL
 );
 
+-- favicon 代理的服务端缓存表：TTL 需要语句级过期时间戳，rate_limits 的窗口语义不适用
+CREATE TABLE IF NOT EXISTS favicon_cache (
+  host      TEXT PRIMARY KEY,
+  png       BLOB NOT NULL,
+  mime      TEXT NOT NULL DEFAULT 'image/png',
+  fetched_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS links (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id    INTEGER NOT NULL,

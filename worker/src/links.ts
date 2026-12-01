@@ -77,13 +77,19 @@ linkRoutes.post('/', async (c) => {
   }
 
   if (backfill && saved) {
-    // waitUntil：响应返回后继续抓取标题，仅当该行标题未被用户改动时回填
+    // waitUntil：响应返回后继续抓取标题，仅当该行标题未被用户改动时回填；
+    // 抓到真实标题后若该行仍无标签，用新标题补算一次规则分类
     c.executionCtx.waitUntil(
       (async () => {
         const fetched = await fetchPageTitle(cls.canonical);
         if (!fetched || fetched === saved.title) return;
-        await c.env.DB.prepare('UPDATE links SET title = ? WHERE id = ? AND title = ?')
-          .bind(fetched, saved.id, saved.title)
+        const tag = autoTag(cls.domain, fetched, cls.canonical);
+        await c.env.DB.prepare(
+          `UPDATE links SET title = ?1,
+             tag = CASE WHEN tag = '' AND ?2 <> '' THEN ?2 ELSE tag END
+           WHERE id = ?3 AND title = ?4`,
+        )
+          .bind(fetched, tag, saved.id, saved.title)
           .run();
       })().catch((e) => console.error('title backfill failed', e)),
     );

@@ -203,15 +203,21 @@ async function doResetPassword() {
 }
 
 function logout() {
-  state.token = '';
-  localStorage.removeItem(TOKEN_KEY);
-  // 持久退出标记：网页端退出后保持退出状态，扩展 SSO 自动登录停用，
-  // 直到在网页端重新登录。与插件的登录态互不影响。
-  try {
-    sessionStorage.setItem(SSO_SKIP_KEY, '1');
-    localStorage.setItem(LOGGED_OUT_KEY, '1');
-  } catch { /* 隐私模式等场景忽略 */ }
-  location.reload();
+  // 退出即吊销所有已签发凭证（含扩展端）：旧 token 即使被拷走也立即作废。
+  // 吊销失败（网络断等）也照常清除本地登录态。
+  if (!confirm('退出并吊销所有登录凭证？\n网页与扩展端的现有登录都会失效，需要重新登录。')) return;
+  const finish = () => {
+    state.token = '';
+    localStorage.removeItem(TOKEN_KEY);
+    // 持久退出标记：网页端退出后保持退出状态，扩展 SSO 自动登录停用，
+    // 直到在网页端重新登录。与插件的登录态互不影响。
+    try {
+      sessionStorage.setItem(SSO_SKIP_KEY, '1');
+      localStorage.setItem(LOGGED_OUT_KEY, '1');
+    } catch { /* 隐私模式等场景忽略 */ }
+    location.reload();
+  };
+  api('/auth/revoke', { method: 'POST', body: {} }).then(finish).catch(finish);
 }
 
 // 会话过期（401）：清凭证并回到登录视图，不整页刷新——添加弹窗 / 密码弹窗里的
@@ -454,7 +460,8 @@ function faviconHtml(domain) {
   let hash = 0;
   for (const ch of domain) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   const letter = esc((domain.replace(/^www\./, '')[0] || '?').toUpperCase());
-  const img = `<img src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(domain)}" alt="" loading="lazy" data-fav />`;
+  // 走服务端代理回源（不把收藏的域名泄露给第三方），失败时由全局 error 委托摘除留字母底色
+  const img = `<img src="/api/favicon?domain=${encodeURIComponent(domain)}" alt="" loading="lazy" data-fav />`;
   return `<span class="fav fav-c${hash % FAV_COLOR_COUNT}">${letter}${img}</span>`;
 }
 
@@ -1045,11 +1052,13 @@ function bindEvents() {
     }
   }, true);
 
-  // Esc 逐层关闭：添加弹窗 → 密码弹窗 → 灯箱
+  // Esc 逐层关闭：添加弹窗 → 备份弹窗 → 密码弹窗 → 灯箱
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('add-modal').classList.contains('hidden')) {
       closeAddModal();
+    } else if (!$('backup-modal').classList.contains('hidden')) {
+      closeBackupModal();
     } else if (!$('pw-modal').classList.contains('hidden')) {
       closePwModal();
     } else if (!$('img-lightbox').classList.contains('hidden')) {
@@ -1059,6 +1068,87 @@ function bindEvents() {
   });
 
   bindAddEvents();
+  bindBackupEvents();
+}
+
+/* ---------------- 备份 / 迁移 ---------------- */
+
+function setBackupMsg(text, info = false) {
+  const el = $('backup-msg');
+  el.textContent = text || '';
+  el.classList.toggle('info', info);
+}
+
+function openBackupModal() {
+  setBackupMsg('');
+  $('import-file').value = '';
+  $('backup-modal').classList.remove('hidden');
+}
+
+function closeBackupModal() {
+  $('backup-modal').classList.add('hidden');
+}
+
+async function downloadExport() {
+  const btn = $('btn-export-json');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/backup/export', { headers: { Authorization: `Bearer ${state.token}` } });
+    if (res.status === 401) return handle401();
+    if (!res.ok) throw new Error(`导出失败(${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `link-saver-export-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setBackupMsg('导出已开始下载', true);
+  } catch (e) {
+    setBackupMsg(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  if (file.size > 32 * 1024 * 1024) return setBackupMsg('文件过大（上限 32MB）');
+  setBackupMsg('正在导入…', true);
+  try {
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+    } catch {
+      return setBackupMsg('文件不是有效的 JSON，请使用本服务导出的备份文件');
+    }
+    const data = await api('/backup/import', {
+      method: 'POST',
+      body: {
+        links: Array.isArray(payload.links) ? payload.links : [],
+        snippets: Array.isArray(payload.snippets) ? payload.snippets : [],
+      },
+    });
+    setBackupMsg(
+      `导入完成：新增链接 ${data.linksImported} 条（跳过重复 ${data.linksSkipped ?? 0} / 无效 ${data.linksRejected ?? 0}），片段 ${data.snippetsImported} 条（无效 ${data.snippetsRejected ?? 0}）`,
+      true,
+    );
+    await Promise.all([refreshOverview(), loadList(true)]);
+  } catch (e) {
+    if (e.status === 401) return handle401();
+    setBackupMsg(e.message);
+  }
+}
+
+function bindBackupEvents() {
+  $('btn-backup').addEventListener('click', openBackupModal);
+  $('btn-backup-close').addEventListener('click', closeBackupModal);
+  $('backup-modal').addEventListener('click', (e) => { if (e.target === $('backup-modal')) closeBackupModal(); });
+  $('btn-export-json').addEventListener('click', downloadExport);
+  $('btn-import').addEventListener('click', () => $('import-file').click());
+  $('import-file').addEventListener('change', (e) => importBackup(e.target.files?.[0]));
 }
 
 /* ---------------- 修改密码弹窗 ---------------- */
@@ -1247,7 +1337,7 @@ function startInlineEdit(chip) {
   input.type = 'text';
   input.className = 'note-input';
   input.value = current;
-  input.maxLength = field === 'tag' ? 30 : 100;
+  input.maxLength = field === 'tag' ? 30 : 200;
   input.placeholder = field === 'tag' ? '标签名称（留空清除）' : '备注名称（留空清除）';
   chip.replaceWith(input);
   input.focus();

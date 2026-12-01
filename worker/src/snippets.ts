@@ -72,6 +72,13 @@ snippetRoutes.post('/', async (c) => {
       }
     }
   } else if (/^https?:\/\//i.test(content)) {
+    // 与标题抓取同一口径：先拒绝内网/保留地址，避免「转存失败 → 回退外链」把内网地址存进库
+    // 并在读取时被 302 到任意目标
+    try {
+      assertPublicHttpUrl(content);
+    } catch (e) {
+      return c.json({ error: e instanceof Error ? e.message : '图片地址不合法' }, 400);
+    }
     stored = await storeRemoteImage(c.env, content, sourceUrl);
   } else {
     saveError = '仅支持 http/https 图片地址';
@@ -189,13 +196,22 @@ snippetRoutes.get('/:id/image', async (c) => {
       return new Response(buf, {
         headers: {
           'Content-Type': row.mime || 'application/octet-stream',
-          'Cache-Control': 'private, max-age=86400',
+          // storage_key 是内容 SHA-256，对象不可变，缓存可以放开到一年
+          'Cache-Control': 'private, max-age=31536000, immutable',
           'X-Content-Type-Options': 'nosniff',
         },
       });
     }
   }
-  if (/^https?:\/\//i.test(row.content)) return c.redirect(row.content, 302);
+  if (/^https?:\/\//i.test(row.content)) {
+    // 兼容历史数据：回退外链也过一遍公网校验，内网/保留地址按不可用处理
+    try {
+      assertPublicHttpUrl(row.content);
+    } catch {
+      return c.json({ error: '图片不可用' }, 404);
+    }
+    return c.redirect(row.content, 302);
+  }
   return c.json({ error: '图片不可用' }, 404);
 });
 

@@ -265,6 +265,68 @@ async function req(method, path, { body, token } = {}, retry = 1) {
   const ghost = await req('POST', '/api/auth/reset/request-code', { body: { email: `e2e-ghost-${Date.now()}@test.local` } });
   check('重置请求防枚举（未注册也返回 ok）', ghost.status === 200 && ghost.data.ok === true, JSON.stringify(ghost.data));
 
+  // ---- 图片回退外链的 SSRF 口径：内网图片地址应直接被拒，而不是回退保存 ----
+  const imgPrivate = await req('POST', '/api/snippets', { token, body: { type: 'image', content: 'http://192.168.1.10/x.png' } });
+  check('内网图片地址被拒（不再回退保存）', imgPrivate.status === 400, JSON.stringify(imgPrivate));
+
+  // ---- favicon 代理 ----
+  const favBad = await req('GET', '/api/favicon?domain=127.0.0.1');
+  check('favicon 内网域名被拒', favBad.status === 400, String(favBad.status));
+  const favBad2 = await req('GET', '/api/favicon?domain=');
+  check('favicon 空域名被拒', favBad2.status === 400, String(favBad2.status));
+  const favRes = await fetch(`${BASE}/api/favicon?domain=${encodeURIComponent('github.com')}`);
+  // 回源依赖外部网络（CI 可达，本地/受限网络可能 404 负缓存），两种结果都算通过
+  const favOk = favRes.status === 200 && (favRes.headers.get('content-type') || '').startsWith('image/');
+  check('favicon 合法域名返回图片或负缓存 404', favRes.status === 200 || favRes.status === 404, `${favRes.status} ${favRes.headers.get('content-type')}`);
+  void favOk;
+
+  // ---- 备份：导出 → 导入回灌 ----
+  const exp = await req('GET', '/api/backup/export', { token });
+  check('导出返回 JSON 附件', exp.status === 200 && exp.data.app === 'link-saver' && Array.isArray(exp.data.links),
+    `${exp.status} ${JSON.stringify(exp.data).slice(0, 120)}`);
+  const linksBefore = (exp.data.links || []).length;
+
+  const impPayload = {
+    links: [
+      { url: 'https://github.com/', title: 'GitHub', type: 'site', domain: 'github.com', category: 'github.com' }, // 与已存重复 → 跳过
+      { url: 'https://example.net/imported', title: '导入测试', type: 'article', domain: 'example.net', category: 'articles' },
+      { url: 'not a url', title: '', type: 'article', domain: '', category: 'articles' }, // 非法 → 跳过
+      { url: 'http://192.168.1.5/x', title: '', type: 'article', domain: '', category: 'articles' }, // 内网 → 跳过
+    ],
+    snippets: [
+      { type: 'text', content: '导入的纯文本片段' },
+      { type: 'image', content: 'https://example.com/pic.png' },
+      { type: 'image', content: 'data:image/png;base64,AAAA' }, // 转存型图片二进制不在导出内 → 跳过
+    ],
+  };
+  const imp = await req('POST', '/api/backup/import', { token, body: impPayload });
+  check('导入返回计数（新增1 重复跳过1 无效拒绝2）', imp.status === 200 && imp.data.linksImported === 1 && imp.data.linksSkipped === 1
+    && imp.data.linksRejected === 2 && imp.data.snippetsImported === 2 && imp.data.snippetsSkipped === 0
+    && imp.data.snippetsRejected === 1, JSON.stringify(imp.data));
+  const imported = await req('GET', `/api/links?q=${encodeURIComponent('example.net/imported')}`, { token });
+  check('导入的链接可查到', imported.status === 200 && imported.data.total === 1, JSON.stringify(imported.data).slice(0, 200));
+
+  // 幂等：重复导入同一份，重复链接全部跳过（外链型片段无唯一约束会重复入，仅验证链接幂等）
+  const imp2 = await req('POST', '/api/backup/import', { token, body: { links: impPayload.links, snippets: [] } });
+  check('重复导入链接全部跳过（幂等）', imp2.status === 200 && imp2.data.linksImported === 0, JSON.stringify(imp2.data));
+  check('导出数量随导入增长', (await req('GET', '/api/backup/export', { token })).data.links.length === linksBefore + 1,
+    `before=${linksBefore}`);
+
+  // ---- 登出吊销：revoke 后旧 token 立即失效（独立账号，不影响主流程） ----
+  const revokeEmail = `e2e-revoke-${Date.now()}@test.local`;
+  await req('POST', '/api/auth/request-code', { body: { email: revokeEmail } });
+  const revokeCode = readLocalCode('login', revokeEmail);
+  const revokeLogin = await req('POST', '/api/auth/verify', { body: { email: revokeEmail, code: revokeCode } });
+  check('吊销测试账号登录成功', revokeLogin.status === 200 && !!revokeLogin.data.token, JSON.stringify(revokeLogin.data));
+  const revokeToken = revokeLogin.data.token;
+  const revokeMe = await req('GET', '/api/auth/me', { token: revokeToken });
+  check('吊销前 token 可用', revokeMe.status === 200, String(revokeMe.status));
+  sleepSync(1200); // 与签发时刻错开 1 秒以上，避免同秒 iat 使吊销锚点判定为相等
+  const rv = await req('POST', '/api/auth/revoke', { token: revokeToken });
+  check('吊销成功', rv.status === 200 && rv.data.ok === true, JSON.stringify(rv.data));
+  const revokeMe2 = await req('GET', '/api/auth/me', { token: revokeToken });
+  check('吊销后旧 token 401', revokeMe2.status === 401, String(revokeMe2.status));
+
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 })();

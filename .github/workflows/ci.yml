@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Prepare local dev env & DB
+        run: |
+          cp .dev.vars.example .dev.vars
+          # e2e 脚本用 local-e2e-secret 预签发 JWT，本地密钥需与其一致
+          sed -i 's/^JWT_SECRET=.*/JWT_SECRET=local-e2e-secret/' .dev.vars
+          npm run db:init:local
+
+      - name: Start dev server
+        run: |
+          nohup npx wrangler dev --port 8787 > /tmp/wrangler-dev.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8787/api/health >/dev/null; then
+              echo "dev server ready"; exit 0
+            fi
+            sleep 2
+          done
+          echo "dev server failed to start"; tail -50 /tmp/wrangler-dev.log; exit 1
+
+      - name: Run e2e regression
+        run: node ../scripts/e2e-local.cjs

@@ -842,6 +842,10 @@ button { font-family: inherit; }
   max-width: 80vw;
 }
 
+/* ---------- 备份 / 迁移 ---------- */
+.backup-hint { font-size: 13px; color: var(--muted); margin: 0 0 16px; }
+.backup-actions { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+
 /* ---------- 移动端 ---------- */
 @media (max-width: 768px) {
   .layout {
