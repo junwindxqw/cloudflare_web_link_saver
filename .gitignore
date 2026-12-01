@@ -5,3 +5,5 @@ dist/
 *.log
 .mimosa/
 .zcode/
+backups/
+link-saver-extension-*.zip
