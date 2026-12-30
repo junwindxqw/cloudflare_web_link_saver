@@ -4,7 +4,7 @@ import { ARTICLE_CATEGORY } from './types';
 import { requireAuth } from './middleware';
 import { assertPublicHttpUrl, classifyUrl, fallbackTitle, fetchPageTitle } from './url';
 import { monthRange } from './month';
-import { autoTag, autoCategory } from './classify';
+import { autoTag, autoCategory, CATEGORY_UNCATEGORIZED } from './classify';
 import { bumpLimit } from './limits';
 
 // 批量识别 / 分类是重计算写路径，按用户限流（每分钟最多 60 次，远高于前端自动续跑需要）
@@ -243,7 +243,12 @@ linkRoutes.get('/', async (c) => {
     binds.push(domain);
   }
   if (category) {
-    where.push('category = ?');
+    if (category === CATEGORY_UNCATEGORIZED) {
+      // 「未分类」同时覆盖手动归入「未分类」的行与尚未迁移的旧数据（category = domain）
+      where.push('(category = ? OR category = domain)');
+    } else {
+      where.push('category = ?');
+    }
     binds.push(category);
   }
   if (month) {
@@ -317,10 +322,13 @@ linkRoutes.get('/overview', async (c) => {
       legacy: number | null;
     }>(),
     c.env.DB.prepare(
-      `SELECT category AS name, COUNT(*) AS count FROM links WHERE user_id = ? AND type = 'site'
-       GROUP BY category ORDER BY count DESC, name ASC LIMIT 200`,
+      // 旧数据（category = domain）在分类统计中统一归入「未分类」，前端只看到一套分类口径
+      `SELECT name, COUNT(*) AS count FROM (
+         SELECT CASE WHEN category = domain THEN ?2 ELSE category END AS name
+         FROM links WHERE user_id = ?1 AND type = 'site'
+       ) GROUP BY name ORDER BY count DESC, name ASC LIMIT 200`,
     )
-      .bind(userId)
+      .bind(userId, CATEGORY_UNCATEGORIZED)
       .all<{ name: string; count: number }>(),
     c.env.DB.prepare(
       // substr 比 strftime 便宜，聚合分组结果一致（created_at 恒为 'YYYY-MM-DD HH:MM:SS'）

@@ -170,6 +170,21 @@ async function req(method, path, { body, token } = {}, retry = 1) {
   const cls2 = await req('POST', '/api/links/auto-classify', { token, body: {} });
   check('一键分类幂等（再次运行无变更）', cls2.status === 200 && cls2.data.classified === 0, JSON.stringify(cls2.data));
 
+  // 「未分类」筛选：旧数据（分类=域名）与手动「未分类」行一并命中
+  const uncatImport = await req('POST', '/api/backup/import', { token, body: { links: [
+    { url: 'https://bar.dev/', title: 'Bar Dev', type: 'site', domain: 'bar.dev', category: 'bar.dev' },
+  ], snippets: [] } });
+  check('导入未归类旧数据', uncatImport.status === 200 && uncatImport.data.linksImported === 1, JSON.stringify(uncatImport.data));
+  const uncatList = await req('GET', `/api/links?type=site&category=${encodeURIComponent('未分类')}`, { token });
+  check('未分类筛选包含旧数据行', uncatList.status === 200 && uncatList.data.items.some((i) => i.domain === 'bar.dev'),
+    JSON.stringify(uncatList.data).slice(0, 200));
+  const ovUncat = await req('GET', '/api/links/overview', { token });
+  const ovCats = ovUncat.data.categories || [];
+  check('overview 将旧数据归入未分类且不出现域名分类',
+    ovUncat.status === 200 && ovUncat.data.unclassified >= 1
+    && ovCats.some((c) => c.name === '未分类') && !ovCats.some((c) => c.name === 'bar.dev'),
+    JSON.stringify(ovCats));
+
   // 按分类分组排序：分类升序聚簇，跨页不拆组
   const grouped = await req('GET', '/api/links?type=site&sort=category', { token });
   const cats = (grouped.data.items || []).map((i) => i.category);

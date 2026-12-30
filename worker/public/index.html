@@ -104,7 +104,7 @@
   <div id="app-view" class="app-view hidden">
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="logo" id="logo-home" role="button" tabindex="0" title="重置筛选，回到网站列表"><img class="logo-icon" src="/logo.png" width="22" height="22" alt="" /><span class="logo-text">Link Saver</span></div>
+        <div class="logo" id="logo-home" role="button" tabindex="0" title="重置筛选，回到网站分类总览"><img class="logo-icon" src="/logo.png" width="22" height="22" alt="" /><span class="logo-text">Link Saver</span></div>
         <div class="topbar-right">
           <span id="user-email" class="user-email"></span>
           <button id="btn-add" class="btn-ghost btn-add" type="button">＋ 添加</button>
@@ -121,6 +121,7 @@
         <section class="side-section" id="sec-site-cats">
           <h2 class="side-head" tabindex="0" aria-expanded="true">网站分类<span class="side-count" id="cnt-site-cats"></span><span class="side-arrow">▾</span></h2>
           <div class="side-extra">
+            <input id="cat-search" class="side-search hidden" type="search" placeholder="筛选分类…" aria-label="筛选网站分类" autocomplete="off" />
             <button id="btn-auto-classify" class="side-action" type="button" title="按域名和标题关键词把已收集的网站自动归入主题分类；手动改过的分类不会被覆盖">⌖ 一键分类</button>
           </div>
           <div id="site-cats" class="side-list"></div>
@@ -158,10 +159,15 @@
             <button class="chip" data-type="text">纯文本</button>
             <button class="chip" data-type="image">图片</button>
           </div>
+          <button id="btn-filter-toggle" class="btn-ghost mobile-filter-btn" type="button" aria-expanded="false" aria-controls="sidebar">分类 / 筛选</button>
+          <div id="site-mode" class="segmented hidden" role="group" aria-label="网站浏览方式">
+            <button type="button" data-site-mode="categories" class="active" aria-pressed="true">按分类</button>
+            <button type="button" data-site-mode="all" aria-pressed="false">全部</button>
+          </div>
         </div>
         <div class="filters-row">
           <div class="search">
-            <input id="search-input" type="search" placeholder="搜索标题、网址、备注或内容…" aria-label="搜索标题、网址、备注或内容" />
+            <input id="search-input" type="search" placeholder="搜索标题、网址、域名、分类或备注…" aria-label="搜索标题、网址、域名、分类或备注" />
           </div>
           <select id="date-select" class="date-select" aria-label="按日期筛选">
             <option value="0">全部时间</option>
@@ -170,6 +176,15 @@
             <option value="30">近 30 天</option>
             <option value="90">近 90 天</option>
           </select>
+        </div>
+
+        <div id="site-cat-bar" class="site-cat-bar hidden">
+          <button id="btn-cat-back" class="cat-back" type="button"><span aria-hidden="true">←</span> 全部分类</button>
+          <span id="cat-bar-icon" class="cat-bar-icon" aria-hidden="true"></span>
+          <div class="cat-bar-info">
+            <h1 id="cat-bar-name" class="cat-bar-name"></h1>
+            <span id="cat-bar-count" class="cat-bar-count"></span>
+          </div>
         </div>
 
         <div id="active-filters" class="active-filters"></div>
