@@ -195,6 +195,37 @@ async function readBodyHead(res: Response, maxBytes: number): Promise<string> {
 }
 
 /**
+ * 流式读取响应体，超过 cap 字节视为失败（返回 null），避免大文件撑爆内存。
+ * 抓取页面标题、转存远程图片与 favicon 代理共用。
+ */
+export async function readBodyCapped(res: Response, cap: number): Promise<ArrayBuffer | null> {
+  const reader = res.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > cap) return null;
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const ch of chunks) {
+    out.set(ch, off);
+    off += ch.byteLength;
+  }
+  return out.buffer;
+}
+
+/**
  * 请求公网 http/https 资源的统一入口：手动跟随重定向，每一跳都重新校验目标地址
  * （防重定向绕过 SSRF 校验）。返回最终的非重定向响应；校验失败 / 网络错误 / 超过跳数
  * 上限返回 null。抓取页面标题与转存远程图片共用此逻辑，避免两处校验口径漂移。

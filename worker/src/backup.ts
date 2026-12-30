@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Env } from './types';
 import { requireAuth } from './middleware';
 import { assertPublicHttpUrl } from './url';
+import { autoCategory } from './classify';
 
 // 导出 / 导入：数据主权的最后一块拼图。导出为带版本号的 JSON，导入按同版本格式回灌，
 // 主键冲突（user_id, url）自动跳过，可重复执行（幂等）。
@@ -93,7 +94,9 @@ backupRoutes.post('/import', async (c) => {
     }
     const type = row.type === 'site' || row.type === 'article' ? row.type : 'article';
     const domain = str(row.domain, 253) || url.hostname;
-    const category = str(row.category, 253) || (type === 'article' ? 'articles' : domain);
+    // 分类：导入文件自带则用原值；网站缺省时按规则自动归类，文章固定 articles
+    const category = str(row.category, 253)
+      || (type === 'article' ? 'articles' : autoCategory(url.hostname, str(row.title, 300), url.toString()));
     linkStmts.push(
       c.env.DB.prepare(
         `INSERT OR IGNORE INTO links (user_id, url, title, domain, type, category, note, tag, created_at)

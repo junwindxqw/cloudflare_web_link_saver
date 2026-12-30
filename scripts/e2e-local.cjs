@@ -89,9 +89,28 @@ async function req(method, path, { body, token } = {}, retry = 1) {
   const me = await req('GET', '/api/auth/me', { token });
   check('GET /auth/me', me.status === 200 && me.data.email === mainEmail, JSON.stringify(me));
 
-  // 保存纯域名 → 网站，分类=域名
+  // 清空该用户的历史数据：本地 D1 跨轮次持久，旧收藏会干扰导入计数 / 分类断言
+  // （循环到清空为止，上限 200 轮 × 100 条 = 2 万条，防止异常数据导致死循环）
+  for (let round = 0; round < 200; round++) {
+    const old = await req('GET', '/api/links?type=all&limit=100', { token });
+    const items = old.data.items || [];
+    if (!items.length) break;
+    for (const it of items) await req('DELETE', `/api/links/${it.id}`, { token });
+  }
+  for (let round = 0; round < 200; round++) {
+    const old = await req('GET', '/api/snippets?limit=100', { token });
+    const items = old.data.items || [];
+    if (!items.length) break;
+    for (const it of items) await req('DELETE', `/api/snippets/${it.id}`, { token });
+  }
+
+  // 保存纯域名 → 网站，自动归类到主题分类
   const site = await req('POST', '/api/links', { token, body: { url: 'https://github.com/', title: 'GitHub' } });
-  check('保存域名 → site / 分类 github.com', site.status === 200 && site.data.type === 'site' && site.data.category === 'github.com', JSON.stringify(site));
+  check('保存域名 → site / 自动归类 技术社区', site.status === 200 && site.data.type === 'site' && site.data.category === '技术社区', JSON.stringify(site));
+
+  // 新网站规则库未命中时自动生成新分类（启发式：gov.cn → 政府机构）
+  const gov = await req('POST', '/api/links', { token, body: { url: 'https://gov.cn/', title: '中国政府网' } });
+  check('规则未命中自动生成新分类 → 政府机构', gov.status === 200 && gov.data.category === '政府机构', JSON.stringify(gov.data));
 
   // 保存文章页 → article，并自动补站点记录
   const art = await req('POST', '/api/links', { token, body: { url: 'https://github.com/topics/workers?page=2', title: '' } });
@@ -100,6 +119,12 @@ async function req(method, path, { body, token } = {}, retry = 1) {
   // 重复保存 → existed
   const dup = await req('POST', '/api/links', { token, body: { url: 'https://github.com/', title: 'GitHub' } });
   check('重复保存标记 existed', dup.status === 200 && dup.data.existed === true, JSON.stringify(dup));
+
+  // 标题合并策略：重复保存未传标题时保留已存标题，不被 URL 兜底标题覆盖
+  const titled = await req('POST', '/api/links', { token, body: { url: 'https://example.com/titled/post', title: '已存标题', type: 'article' } });
+  check('保存文章带自定义标题', titled.status === 200 && titled.data.title === '已存标题', JSON.stringify(titled.data));
+  const resave = await req('POST', '/api/links', { token, body: { url: 'https://example.com/titled/post', title: '', type: 'article' } });
+  check('重复保存不传标题保留原标题', resave.status === 200 && resave.data.existed === true && resave.data.title === '已存标题', JSON.stringify(resave.data));
 
   // 非法协议 / 内网地址应拒绝
   const bad1 = await req('POST', '/api/links', { token, body: { url: 'ftp://example.com/x' } });
@@ -111,13 +136,59 @@ async function req(method, path, { body, token } = {}, retry = 1) {
 
   // 列表与筛选
   const list = await req('GET', '/api/links?type=site', { token });
-  check('网站列表包含 github.com', list.status === 200 && list.data.items.some((i) => i.category === 'github.com'), JSON.stringify(list.data).slice(0, 300));
+  check('网站列表包含 github.com（技术社区）', list.status === 200 && list.data.items.some((i) => i.domain === 'github.com' && i.category === '技术社区'), JSON.stringify(list.data).slice(0, 300));
   const articles = await req('GET', '/api/links?type=article', { token });
   check('文章列表包含已存文章', articles.status === 200 && articles.data.items.length >= 1, JSON.stringify(articles.data).slice(0, 300));
 
   // overview：分类与归档
   const ov = await req('GET', '/api/links/overview', { token });
-  check('overview 含分类与月份归档', ov.status === 200 && ov.data.categories.some((c) => c.name === 'github.com') && ov.data.months.length >= 1, JSON.stringify(ov.data));
+  check('overview 含分类与月份归档', ov.status === 200 && ov.data.categories.some((c) => c.name === '技术社区') && ov.data.months.length >= 1, JSON.stringify(ov.data));
+  check('overview 含 unclassified 迁移计数', ov.status === 200 && typeof ov.data.unclassified === 'number', JSON.stringify(ov.data));
+
+  // 网站主题分类：手动改分类、一键分类、按分类分组排序
+  const ghItem = (list.data.items || []).find((i) => i.domain === 'github.com');
+  const patched = await req('PATCH', `/api/links/${ghItem.id}`, { token, body: { category: '代码托管' } });
+  check('手动修改网站分类（自定义分类）', patched.status === 200 && patched.data.category === '代码托管', JSON.stringify(patched.data));
+  const patchedEmpty = await req('PATCH', `/api/links/${ghItem.id}`, { token, body: { category: '  ' } });
+  check('分类不能清空', patchedEmpty.status === 400, JSON.stringify(patchedEmpty));
+  const patchedArt = await req('PATCH', `/api/links/${(await req('GET', '/api/links?type=article', { token })).data.items[0].id}`, { token, body: { category: 'x' } });
+  check('文章不支持改分类', patchedArt.status === 400, JSON.stringify(patchedArt));
+
+  // 一键分类：新保存的网站已归类，无待迁移行；手动改过的分类不被覆盖
+  const cls0 = await req('POST', '/api/links/auto-classify', { token, body: {} });
+  check('一键分类（默认模式保留手动分类）', cls0.status === 200 && cls0.data.classified === 0 && cls0.data.remaining === 0, JSON.stringify(cls0.data));
+
+  // 旧数据（分类 = 域名）通过导入进来，再由一键分类迁移；重复运行幂等
+  // （域名用 foo.dev：与其它用例隔离，autoCategory 按 .dev 启发式归入开发工具）
+  const legacyImport = await req('POST', '/api/backup/import', { token, body: { links: [
+    { url: 'https://foo.dev/', title: 'Foo Dev', type: 'site', domain: 'foo.dev', category: 'foo.dev' },
+  ], snippets: [] } });
+  check('导入旧数据（分类=域名）', legacyImport.status === 200 && legacyImport.data.linksImported === 1, JSON.stringify(legacyImport.data));
+  const cls1 = await req('POST', '/api/links/auto-classify', { token, body: {} });
+  check('一键分类迁移旧数据 → 开发工具', cls1.status === 200 && cls1.data.classified === 1 && cls1.data.remaining === 0
+    && (cls1.data.byCategory['开发工具'] ?? 0) === 1, JSON.stringify(cls1.data));
+  const cls2 = await req('POST', '/api/links/auto-classify', { token, body: {} });
+  check('一键分类幂等（再次运行无变更）', cls2.status === 200 && cls2.data.classified === 0, JSON.stringify(cls2.data));
+
+  // 按分类分组排序：分类升序聚簇，跨页不拆组
+  const grouped = await req('GET', '/api/links?type=site&sort=category', { token });
+  const cats = (grouped.data.items || []).map((i) => i.category);
+  const catsSorted = cats.every((v, idx) => idx === 0 || cats[idx - 1] <= v);
+  check('sort=category 按分类聚簇', grouped.status === 200 && cats.length >= 2 && catsSorted, JSON.stringify(cats));
+
+  // 一键识别只处理文章：站点不再自动打 tag（主题分组走分类），domain 筛选同轮验证
+  await req('POST', '/api/links/auto-tag', { token, body: {} });
+  const byDomain = await req('GET', '/api/links?type=site&domain=github.com', { token });
+  check('domain 筛选命中 github.com', byDomain.status === 200 && byDomain.data.items.length >= 1
+    && byDomain.data.items.every((i) => i.domain === 'github.com'), JSON.stringify(byDomain.data).slice(0, 200));
+  check('一键识别不给站点打 tag', (byDomain.data.items[0]?.tag ?? '') === '', JSON.stringify(byDomain.data.items));
+
+  // sort=category 跨页续接：limit=1 翻两页，拼接后分类序仍单调（前端据此续接组头不重复）
+  const p1 = await req('GET', '/api/links?type=site&sort=category&limit=1', { token });
+  const p2 = await req('GET', '/api/links?type=site&sort=category&limit=1&offset=1', { token });
+  const seq = [...(p1.data.items || []), ...(p2.data.items || [])].map((i) => i.category);
+  const seqOk = seq.every((v, idx) => idx === 0 || seq[idx - 1] <= v);
+  check('sort=category 跨页续接不重排', p1.status === 200 && p2.status === 200 && seq.length === 2 && seqOk, JSON.stringify(seq));
 
   // SSO：签发一次性令牌并交换
   const ott = await req('POST', '/api/sso/ott', { token });
@@ -276,9 +347,15 @@ async function req(method, path, { body, token } = {}, retry = 1) {
   check('favicon 空域名被拒', favBad2.status === 400, String(favBad2.status));
   const favRes = await fetch(`${BASE}/api/favicon?domain=${encodeURIComponent('github.com')}`);
   // 回源依赖外部网络（CI 可达，本地/受限网络可能 404 负缓存），两种结果都算通过
-  const favOk = favRes.status === 200 && (favRes.headers.get('content-type') || '').startsWith('image/');
   check('favicon 合法域名返回图片或负缓存 404', favRes.status === 200 || favRes.status === 404, `${favRes.status} ${favRes.headers.get('content-type')}`);
-  void favOk;
+  if (favRes.status === 200) {
+    // 缓存命中路径（D1 BLOB 读取）也必须能正常返回图片
+    const favRes2 = await fetch(`${BASE}/api/favicon?domain=${encodeURIComponent('github.com')}`);
+    const favBody = await favRes2.arrayBuffer();
+    check('favicon 缓存命中仍返回图片', favRes2.status === 200
+      && (favRes2.headers.get('content-type') || '').startsWith('image/') && favBody.byteLength > 0,
+      `${favRes2.status} ${favRes2.headers.get('content-type')} ${favBody.byteLength}B`);
+  }
 
   // ---- 备份：导出 → 导入回灌 ----
   const exp = await req('GET', '/api/backup/export', { token });

@@ -18,6 +18,7 @@ const state = {
   snipMonth: '', // 纯文本 / 图片视图的月份归档筛选
   note: '',      // 备注筛选：跨链接与片段的混合视图
   tag: '',       // 属性标签筛选：仅链接（纯文本 / 图片无标签）
+  domain: '',    // 域名筛选：文章卡片点域名跳到该域名的网站
   days: 0,       // 日期快速筛选（近 N 天，0 = 全部时间）
   q: '',
   offset: 0,
@@ -36,6 +37,12 @@ const state = {
 const DAYS_LABEL = { 1: '近 24 小时', 7: '近 7 天', 30: '近 30 天', 90: '近 90 天' };
 const isSnippetType = (t) => t === 'text' || t === 'image';
 const isSnippetItem = (it) => it.type === 'text' || it.type === 'image';
+// 旧数据的分类存的是域名：迁移前磁贴/卡片不显示分类角标（一键分类后自动出现）
+const isLegacyDomainCategory = (cat, domain) => !!cat && cat === domain;
+
+// 网站主页面按分类分组展示的条件：未选中分类 / 月份归档 / 域名时（搜索与日期筛选下仍分组）
+const isGroupedSiteView = (view = state.type) =>
+  view === 'site' && !state.category && !state.month && !state.domain;
 
 // 已转存图片需要带凭证读取，objectURL 按条目缓存，删除时释放
 const snippetImgUrls = new Map();
@@ -419,18 +426,21 @@ async function loadList(reset = false) {
   }
 }
 
-// 列表接口公共筛选参数（搜索 / 日期 / 片段月份 / 备注 / 标签）；分类与文章月份仅链接支持
+// 列表接口公共筛选参数（搜索 / 日期 / 片段月份 / 备注 / 标签 / 域名）；分类与文章月份仅链接支持
 function listQs(base) {
   const params = new URLSearchParams(base);
   if (state.q) params.set('q', state.q);
   if (state.days) params.set('days', String(state.days));
   if (state.note) params.set('note', state.note);
   if (state.tag) params.set('tag', state.tag);
+  if (state.domain && !isSnippetType(state.type)) params.set('domain', state.domain);
   if (isSnippetType(state.type)) {
     if (state.snipMonth) params.set('month', state.snipMonth);
   } else {
     if (state.category) params.set('category', state.category);
     if (state.month) params.set('month', state.month);
+    // 网站主页面按分类分组拉取，同名分类不会被翻页打散
+    if (isGroupedSiteView()) params.set('sort', 'category');
   }
   return params;
 }
@@ -468,8 +478,12 @@ function faviconHtml(domain) {
 function itemHtml(it) {
   const badge = it.type === 'site' ? '<span class="badge site">网站</span>' : '<span class="badge article">文章</span>';
   const domain = it.type === 'article'
-    ? `<span class="item-domain" data-domain="${esc(it.domain)}" title="查看该网站分类">${esc(it.domain)}</span>`
+    ? `<span class="item-domain" data-domain="${esc(it.domain)}" title="查看该域名下的网站收藏">${esc(it.domain)}</span>`
     : esc(it.domain);
+  // 网站卡片上的分类入口（点击按分类筛选）；旧数据未迁移时不显示
+  const cat = it.type === 'site' && !isLegacyDomainCategory(it.category, it.domain)
+    ? `<button class="tag-chip cat" data-cat-filter="${esc(it.category)}" title="点击按分类查看">📁 ${esc(it.category)}</button>`
+    : '';
   const tag = it.tag
     ? `<button class="tag-chip" data-edit="tag" data-tag="${esc(it.tag)}" title="点击修改标签">${esc(it.tag)}</button>`
     : `<button class="tag-chip add" data-edit="tag" data-tag="" title="添加标签">＋ 标签</button>`;
@@ -480,7 +494,7 @@ function itemHtml(it) {
     ${faviconHtml(it.domain)}
     <div class="item-main">
       <div class="item-title"><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a></div>
-      <div class="item-meta">${badge}${tag}${note}<span>${domain}</span><span>${fmtDate(it.created_at)}</span></div>
+      <div class="item-meta">${badge}${cat}${tag}${note}<span>${domain}</span><span>${fmtDate(it.created_at)}</span></div>
     </div>
     <button class="item-del" title="删除" aria-label="删除">✕</button>
   </div>`;
@@ -513,21 +527,25 @@ function snippetHtml(it) {
   </div>`;
 }
 
-// 网站视图：图标 + 域名的紧凑磁贴，点击新窗口打开；有备注/标签时悬停展示
+// 磁贴上的分类标记（左下角，点击可就地改分类）：旧数据未迁移时不显示，避免满屏「未分类」
 function siteTileHtml(it) {
-  const note = it.tag
-    ? `<span class="site-tile-note" data-edit="tag" data-tag="${esc(it.tag)}" title="${esc(it.tag)}（点击修改标签）">${esc(it.tag)}</span>`
-    : it.note
-      ? `<span class="site-tile-note" data-edit="note" data-note="${esc(it.note)}" title="${esc(it.note)}（点击编辑）">🏷</span>`
-      : '';
-  const tip = [it.title || it.url, it.tag ? `标签：${it.tag}` : '', it.note ? `备注：${it.note}` : '']
+  const legacy = isLegacyDomainCategory(it.category, it.domain);
+  const catName = legacy ? '' : (it.category || '未分类');
+  const cat = catName
+    ? `<span class="site-tile-cat" data-edit="category" data-category="${esc(catName)}" title="分类：${esc(catName)}（点击修改分类）">${esc(catName)}</span>`
+    : '';
+  const note = it.note
+    ? `<span class="site-tile-note" data-edit="note" data-note="${esc(it.note)}" title="${esc(it.note)}（点击编辑备注）">🏷</span>`
+    : '';
+  const meta = cat || note ? `<div class="site-tile-meta">${cat}${note}</div>` : '';
+  const tip = [it.title || it.url, catName ? `分类：${catName}` : '', it.note ? `备注：${it.note}` : '']
     .filter(Boolean).join('｜');
-  return `<div class="site-tile" data-id="${it.id}" data-kind="link" title="${esc(tip)}">
+  return `<div class="site-tile${meta ? ' has-meta' : ''}" data-id="${it.id}" data-kind="link" title="${esc(tip)}">
     <a class="site-tile-link" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">
       ${faviconHtml(it.domain)}
       <span class="site-tile-name">${esc(it.domain)}</span>
     </a>
-    ${note}
+    ${meta}
     <button class="item-del site-tile-del" title="删除" aria-label="删除">✕</button>
   </div>`;
 }
@@ -595,6 +613,37 @@ function appendGrid(listEl, cls, nodesHtml) {
   grid.insertAdjacentHTML('beforeend', nodesHtml);
 }
 
+// 分类分组容器：同名分类的磁贴聚在同一组；「加载更多」跨页时续接末组，不重复出组头。
+// 旧数据的域名分类映射为「未分类」，避免迁移前一个域名一组满屏铺开
+function appendSiteTileGrouped(listEl, it) {
+  const cat = isLegacyDomainCategory(it.category, it.domain) ? '未分类' : (it.category || '未分类');
+  let group = listEl.lastElementChild;
+  if (!group || !group.classList.contains('cat-group') || group.dataset.cat !== cat) {
+    group = document.createElement('section');
+    group.className = 'cat-group';
+    group.dataset.cat = cat;
+    group.innerHTML = `<div class="group-header"><span class="group-name">${esc(cat)}</span><span class="group-count" title="该分类下全部网站数"></span></div><div class="site-grid"></div>`;
+    listEl.appendChild(group);
+  }
+  group.querySelector('.site-grid').insertAdjacentHTML('beforeend', siteTileHtml(it));
+}
+
+// 组头计数与侧栏一致，取 overview 的分类总数（overview 未加载完时留空）；
+// 「未分类」组同时包含手动命名的行与未迁移的旧数据行（category = 域名），计数相加
+function fillGroupCounts() {
+  const counts = new Map((state.overview?.categories ?? []).map((c) => [c.name, c.count]));
+  document.querySelectorAll('#list .cat-group').forEach((g) => {
+    const el = g.querySelector('.group-count');
+    if (!el) return;
+    if (g.dataset.cat === '未分类') {
+      const n = (counts.get('未分类') ?? 0) + (state.overview?.unclassified ?? 0);
+      el.textContent = n || '';
+    } else {
+      el.textContent = counts.get(g.dataset.cat) ?? '';
+    }
+  });
+}
+
 // view 为发起请求时的视图快照：响应返回期间用户切走后，旧响应仍按原视图渲染，不串样式
 function renderList(items, reset, view = state.type) {
   const listEl = $('list');
@@ -603,21 +652,32 @@ function renderList(items, reset, view = state.type) {
   if (reset) listEl.innerHTML = '';
 
   if (view === 'site') {
-    // 网站视图：只放图标 + 域名的磁贴网格，一屏看更多
-    appendGrid(listEl, 'site-grid', items.map(siteTileHtml).join(''));
+    // 网站视图：未选中分类 / 归档 / 域名时按分类分组展示，浏览查找不用从头翻；
+    // 有具体筛选（选中分类、搜索结果预期跨分类）时保持平铺网格
+    if (isGroupedSiteView(view)) {
+      for (const it of items) appendSiteTileGrouped(listEl, it);
+      fillGroupCounts();
+    } else {
+      appendGrid(listEl, 'site-grid', items.map(siteTileHtml).join(''));
+    }
   } else if (view === 'image') {
     // 图片视图：瀑布流
     appendGrid(listEl, 'image-grid', items.map(imageCardHtml).join(''));
   } else {
     let html = '';
     let lastMonth = null;
-    // 文章视图按月份归档展示
+    // 文章视图按月份归档展示：追加页沿用上一页最后一个组头，避免跨页同月重复出组头
     const groupByMonth = view === 'article';
+    if (groupByMonth && !reset) {
+      const headers = listEl.querySelectorAll('.group-header[data-month]');
+      const last = headers[headers.length - 1];
+      lastMonth = last?.dataset.month || null;
+    }
     for (const it of items) {
       if (groupByMonth) {
         const m = (it.created_at || '').slice(0, 7);
         if (m && m !== lastMonth) {
-          html += `<div class="group-header">${esc(monthLabel(m))}</div>`;
+          html += `<div class="group-header" data-month="${esc(m)}">${esc(monthLabel(m))}</div>`;
           lastMonth = m;
         }
       }
@@ -632,7 +692,7 @@ function renderList(items, reset, view = state.type) {
     const tc = state.overview?.typeCounts;
     const sc = state.overview?.snippetCounts;
     const hasAny = ((tc?.site ?? 0) + (tc?.article ?? 0) + (sc?.text ?? 0) + (sc?.image ?? 0)) > 0;
-    const filtered = !!(state.category || state.month || state.snipMonth || state.q || state.days);
+    const filtered = !!(state.category || state.domain || state.month || state.snipMonth || state.q || state.days);
     if (!hasAny) {
       empty.textContent = '还没有收藏：安装扩展后右键「Send to Link Saver」，或点右上角「＋ 添加」手动保存';
     } else if (state.note) {
@@ -669,7 +729,7 @@ function loadFoldState() {
 function applyFoldStates() {
   const map = loadFoldState();
   const forced = {
-    'sec-site-cats': !!state.category,
+    'sec-site-cats': !!state.category || !!state.domain,
     'sec-article-months': !!state.month,
     'sec-text-months': state.snipMonth && state.type === 'text',
     'sec-image-months': state.snipMonth && state.type === 'image',
@@ -720,6 +780,8 @@ function renderSidebar() {
   const notes = state.overview?.notes ?? [];
   const tags = state.overview?.tags ?? [];
   const untagged = state.overview?.untagged ?? 0;
+  // 仍以域名为分类的旧数据行数（未迁移到主题分类）
+  const unclassified = state.overview?.unclassified ?? 0;
 
   // 侧栏板块常驻（与文章归档一致），点击月份归档会切换到对应视图
   $('sec-site-cats').classList.remove('hidden');
@@ -729,10 +791,21 @@ function renderSidebar() {
   $('sec-notes').classList.remove('hidden');
   $('sec-tags').classList.remove('hidden');
 
+  // 「全部网站」常驻首位：清空分类筛选回到完整列表；仅在网站视图下高亮
+  const siteTotal = (state.overview?.typeCounts?.site ?? 0);
   $('site-cats').innerHTML = cats.length
-    ? cats.map((c) => `<button class="side-item${state.category === c.name ? ' active' : ''}" data-cat="${esc(c.name)}">
+    ? `<button class="side-item${state.type === 'site' && !state.category && !state.domain ? ' active' : ''}" data-cat="">
+        <span class="side-name">全部网站</span><span class="side-count">${siteTotal}</span></button>`
+      + cats.map((c) => `<button class="side-item${state.category === c.name ? ' active' : ''}" data-cat="${esc(c.name)}">
         <span class="side-name">${esc(c.name)}</span><span class="side-count">${c.count}</span></button>`).join('')
     : '<div class="side-empty">暂无网站</div>';
+
+  // 「一键分类」角标：提示还有多少条旧数据未迁移，迁移完成后隐藏数字
+  const classifyBtn = $('btn-auto-classify');
+  classifyBtn.textContent = unclassified ? `⌖ 一键分类 · ${unclassified}` : '⌖ 一键分类';
+  classifyBtn.title = unclassified
+    ? `还有 ${unclassified} 个网站未归类到主题分类，点击自动完成（手动改过的分类不会被覆盖）`
+    : '所有网站都已归类（手动改过的分类不会被覆盖）';
 
   $('month-list').innerHTML = months.length
     ? months.map((m) => `<button class="side-item${state.month === m.month ? ' active' : ''}" data-month="${esc(m.month)}">
@@ -755,8 +828,8 @@ function renderSidebar() {
     : '<div class="side-empty">暂无标签</div>';
   $('btn-auto-tag').textContent = untagged ? `⌖ 一键识别 · ${untagged}` : '⌖ 一键识别';
   $('btn-auto-tag').title = untagged
-    ? `按域名和标题关键词识别 ${untagged} 条未打标签的网站 / 文章`
-    : '所有网站 / 文章都已识别（手动改过的标签不会被覆盖）';
+    ? `按域名和标题关键词识别 ${untagged} 条未打标签的文章（站点的主题分组走分类，不经此识别）`
+    : '所有文章都已识别（手动改过的标签不会被覆盖）';
 
   // 折叠时标题上的板块计数仍可见，便于判断各收藏量
   $('cnt-site-cats').textContent = cats.length || '';
@@ -783,14 +856,15 @@ function renderTypeChips() {
     const t = chip.dataset.type;
     const n = counts[t] ?? 0;
     chip.textContent = `${labels[t] ?? t}${n ? ` ${n}` : ''}`;
-    chip.classList.toggle('active', state.type === t && !state.category && !state.month);
+    chip.classList.toggle('active', state.type === t && !state.category && !state.month && !state.domain);
   });
 }
 
 function renderActiveFilters() {
   const box = $('active-filters');
   const tags = [];
-  if (state.category) tags.push({ key: 'category', label: `网站：${state.category}` });
+  if (state.category) tags.push({ key: 'category', label: `网站分类：${state.category}` });
+  if (state.domain) tags.push({ key: 'domain', label: `域名：${state.domain}` });
   if (state.month) tags.push({ key: 'month', label: `归档：${monthLabel(state.month)}` });
   if (state.snipMonth) tags.push({ key: 'snipMonth', label: `归档：${monthLabel(state.snipMonth)}` });
   if (state.note) tags.push({ key: 'note', label: `备注：${state.note}` });
@@ -803,7 +877,7 @@ function renderActiveFilters() {
 }
 
 // 只有这些筛选会影响侧栏内容与高亮；q / days 只改列表，跳过侧栏全量重建
-const SIDEBAR_AFFECTING_KEYS = new Set(['type', 'category', 'month', 'snipMonth', 'note', 'tag']);
+const SIDEBAR_AFFECTING_KEYS = new Set(['type', 'category', 'month', 'snipMonth', 'note', 'tag', 'domain']);
 
 async function applyFilter(patch) {
   Object.assign(state, patch);
@@ -854,7 +928,7 @@ function bindEvents() {
     $('search-input').value = '';
     $('date-select').value = '0';
     window.scrollTo({ top: 0 });
-    applyFilter({ type: 'site', category: '', month: '', snipMonth: '', note: '', tag: '', days: 0, q: '' });
+    applyFilter({ type: 'site', category: '', month: '', snipMonth: '', note: '', tag: '', domain: '', days: 0, q: '' });
     showToast('已重置为网站列表');
   };
   const logo = $('logo-home');
@@ -866,12 +940,44 @@ function bindEvents() {
   $('type-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
-    applyFilter({ type: chip.dataset.type, category: '', month: '', snipMonth: '' });
+    applyFilter({ type: chip.dataset.type, category: '', month: '', snipMonth: '', domain: '' });
+  });
+
+  // 「一键分类」：把旧数据（分类仍为域名）的网站迁入主题分类；数据量大时服务端
+  // 单次最多 500 条（capped），这里自动续跑直至迁移完成，无需手动连点
+  $('btn-auto-classify').addEventListener('click', async () => {
+    const btn = $('btn-auto-classify');
+    btn.disabled = true;
+    let total = 0;
+    const totals = {};
+    try {
+      for (;;) {
+        const data = await api('/links/auto-classify', { method: 'POST', body: {} });
+        total += data.classified || 0;
+        for (const [t, n] of Object.entries(data.byCategory || {})) totals[t] = (totals[t] || 0) + n;
+        // capped 且本轮无变更时也会终止，不会死循环
+        if (!data.capped || !data.classified) break;
+        btn.textContent = `分类中… 已归 ${total}`;
+      }
+      const parts = Object.entries(totals).map(([t, n]) => `${t} ${n}`);
+      showToast(total
+        ? `已归类 ${total} 个网站${parts.length ? `：${parts.join('、')}` : ''}`
+        : '所有网站都已归类');
+      window.scrollTo({ top: 0 });
+      await Promise.all([refreshOverview(), loadList(true)]);
+    } catch (e) {
+      if (e.status === 401) return handle401();
+      showToast(e.message);
+    } finally {
+      btn.disabled = false;
+      const unclassified = state.overview?.unclassified ?? 0;
+      btn.textContent = unclassified ? `⌖ 一键分类 · ${unclassified}` : '⌖ 一键分类';
+    }
   });
 
   $('sidebar').addEventListener('click', (e) => {
     const cat = e.target.closest('[data-cat]');
-    if (cat) return applyFilter({ type: 'site', category: state.category === cat.dataset.cat ? '' : cat.dataset.cat, month: '' });
+    if (cat) return applyFilter({ type: 'site', category: cat.dataset.cat, month: '', domain: '' });
     const month = e.target.closest('[data-month]');
     if (month) return applyFilter({ type: 'article', month: state.month === month.dataset.month ? '' : month.dataset.month, category: '' });
     const smonth = e.target.closest('[data-smonth]');
@@ -884,13 +990,13 @@ function bindEvents() {
     if (noteItem) {
       // 点击备注：进入跨类型的混合视图，再点一次取消；备注下也可用类型 chip 继续筛选
       const n = noteItem.dataset.note;
-      return applyFilter({ type: '', category: '', month: '', snipMonth: '', tag: '', note: state.note === n ? '' : n });
+      return applyFilter({ type: '', category: '', month: '', snipMonth: '', tag: '', domain: '', note: state.note === n ? '' : n });
     }
     const tagItem = e.target.closest('[data-tag]');
     if (tagItem) {
       // 点击标签：进入仅链接的筛选视图（纯文本 / 图片没有标签），与备注互斥
       const t = tagItem.dataset.tag;
-      return applyFilter({ type: '', category: '', month: '', snipMonth: '', note: '', tag: state.tag === t ? '' : t });
+      return applyFilter({ type: '', category: '', month: '', snipMonth: '', note: '', domain: '', tag: state.tag === t ? '' : t });
     }
   });
 
@@ -906,7 +1012,7 @@ function bindEvents() {
       const parts = Object.entries(data.byTag || {}).map(([t, n]) => `${t} ${n}`);
       showToast(data.tagged
         ? `已识别 ${data.tagged} 条${parts.length ? `：${parts.join('、')}` : ''}${data.skipped ? `；${data.skipped} 条未匹配到规则` : ''}`
-        : '没有需要识别的收藏');
+        : '没有需要识别的文章');
       await Promise.all([refreshOverview(), loadList(true)]);
     } catch (e) {
       if (e.status === 401) return handle401();
@@ -983,7 +1089,9 @@ function bindEvents() {
       return;
     }
     const domainEl = e.target.closest('.item-domain');
-    if (domainEl) applyFilter({ type: 'site', category: domainEl.dataset.domain, month: '' });
+    if (domainEl) return applyFilter({ type: 'site', domain: domainEl.dataset.domain, month: '', category: '' });
+    const catFilter = e.target.closest('[data-cat-filter]');
+    if (catFilter) return applyFilter({ type: 'site', category: catFilter.dataset.catFilter, month: '', domain: '' });
   });
 
   $('img-lightbox').addEventListener('click', () => {
@@ -1316,29 +1424,30 @@ async function saveFromAddModal() {
 async function afterManualSave(message, switchType) {
   showToast(message);
   closeAddModal();
-  if (switchType && state.type !== switchType) applyFilter({ type: switchType, category: '', month: '', snipMonth: '' });
+  if (switchType && state.type !== switchType) applyFilter({ type: switchType, category: '', month: '', snipMonth: '', domain: '' });
   else await loadList(true);
   refreshOverview();
 }
 
 /* ---------------- 备注编辑 ---------------- */
 
-// 点击备注 / 标签 chip → 就地变为输入框：Enter 保存、Esc 取消、失焦取消
+// 点击备注 / 标签 / 分类 chip → 就地变为输入框：Enter 保存、Esc 取消、失焦取消
 function startInlineEdit(chip) {
   // 卡片 / 磁贴 / 瀑布流三种结构都带 data-id；标签仅链接有，备注片段走 snippets 接口
   const itemEl = chip.closest('[data-id]');
   if (!itemEl) return;
   const id = itemEl.dataset.id;
-  const field = chip.dataset.edit === 'tag' ? 'tag' : 'note';
-  const kind = field === 'tag' || itemEl.dataset.kind !== 'snippet' ? 'links' : 'snippets';
+  const field = chip.dataset.edit === 'tag' ? 'tag' : chip.dataset.edit === 'category' ? 'category' : 'note';
+  const kind = field === 'note' && itemEl.dataset.kind === 'snippet' ? 'snippets' : 'links';
   const current = chip.dataset[field] || '';
 
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'note-input';
   input.value = current;
-  input.maxLength = field === 'tag' ? 30 : 200;
-  input.placeholder = field === 'tag' ? '标签名称（留空清除）' : '备注名称（留空清除）';
+  input.maxLength = field === 'note' ? 200 : 30;
+  input.placeholder = field === 'note' ? '备注名称（留空清除）'
+    : field === 'category' ? '分类名称（如：AI 工具）' : '标签名称（留空清除）';
   chip.replaceWith(input);
   input.focus();
   input.select();
@@ -1349,15 +1458,31 @@ function startInlineEdit(chip) {
     settled = true;
     const val = input.value.trim();
     input.replaceWith(chip);
-    if (!save || val === current) return;
+    // 分类是网站的必填分组属性：留空视为取消（清空请改名为「未分类」）
+    if (!save || val === current || (field === 'category' && !val)) return;
     api(`/${kind}/${id}`, { method: 'PATCH', body: { [field]: val } })
       .then((data) => {
         const v = data[field] ?? '';
+        if (field === 'category') {
+          chip.dataset.category = v;
+          // 卡片上的分类 chip 带 📁 前缀，磁贴角标只显示分类名
+          chip.textContent = chip.classList.contains('site-tile-cat') ? v : `📁 ${v}`;
+          // 分类同时影响侧栏计数与列表分组 / 排序，总是重拉
+          refreshOverview();
+          loadList(true);
+          return;
+        }
         // 瀑布流 / 磁贴上的标记清空后直接摘掉，避免留下「＋ 备注」占位
         if (!v && chip.classList.contains('img-card-note')) {
           chip.remove();
         } else if (!v && chip.classList.contains('site-tile-note')) {
+          const meta = chip.closest('.site-tile-meta');
           chip.remove();
+          // 磁贴底部已无分类 / 备注时撤掉预留空间，恢复磁贴高度
+          if (meta && meta.children.length === 0) {
+            meta.closest('.site-tile')?.classList.remove('has-meta');
+            meta.remove();
+          }
         } else {
           chip.dataset[field] = v;
           chip.textContent = v ? (field === 'note' ? `🏷 ${v}` : v) : (field === 'note' ? '＋ 备注' : '＋ 标签');

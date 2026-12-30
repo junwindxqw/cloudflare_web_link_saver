@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { Env } from './types';
 import { requireAuth } from './middleware';
-import { assertPublicHttpUrl, fetchPublicUrl } from './url';
+import { assertPublicHttpUrl, fetchPublicUrl, readBodyCapped } from './url';
 import { monthRange } from './month';
 
 const MAX_TEXT_CHARS = 10_000;
@@ -275,7 +275,7 @@ async function storeRemoteImage(env: Env, rawUrl: string, referer: string): Prom
   const mime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   // image/* 才转存；SVG 可内嵌脚本，防御性拒绝，回退保存外链
   if (!mime.startsWith('image/') || mime === 'image/svg+xml') return null;
-  const buf = await readCapped(res, MAX_IMAGE_BYTES);
+  const buf = await readBodyCapped(res, MAX_IMAGE_BYTES);
   if (!buf) return null;
   try {
     return await saveMedia(env, buf, mime);
@@ -284,34 +284,6 @@ async function storeRemoteImage(env: Env, rawUrl: string, referer: string): Prom
     console.error('snippet media storage failed', e);
     return null;
   }
-}
-
-/** 流式读取响应体，超过 cap 字节视为失败，避免大文件撑爆内存 */
-async function readCapped(res: Response, cap: number): Promise<ArrayBuffer | null> {
-  const reader = res.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > cap) return null;
-      chunks.push(value);
-    }
-  } catch {
-    return null;
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const ch of chunks) {
-    out.set(ch, off);
-    off += ch.byteLength;
-  }
-  return out.buffer;
 }
 
 /** 按内容 SHA-256 作为对象键写入（优先 R2，回退 KV），同一张图重复保存不占额外空间 */

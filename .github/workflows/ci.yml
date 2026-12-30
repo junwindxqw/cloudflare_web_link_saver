@@ -29,8 +29,6 @@ jobs:
       - name: Prepare local dev env & DB
         run: |
           cp .dev.vars.example .dev.vars
-          # e2e 脚本用 local-e2e-secret 预签发 JWT，本地密钥需与其一致
-          sed -i 's/^JWT_SECRET=.*/JWT_SECRET=local-e2e-secret/' .dev.vars
           npm run db:init:local
 
       - name: Start dev server
@@ -45,4 +43,7 @@ jobs:
           echo "dev server failed to start"; tail -50 /tmp/wrangler-dev.log; exit 1
 
       - name: Run e2e regression
+        env:
+          # 走真实注册流程获取凭证，不依赖预置的测试用户行 / 预签发 JWT
+          E2E_LOGIN: api
         run: node ../scripts/e2e-local.cjs

@@ -75,7 +75,9 @@ async function saveUrl(url, title, note = '') {
   const r = await postAuthJson('/api/links', { url, title: title || '', note: note || '' });
   if (!r.ok) return r;
   flashBadge('✓', '#16a34a');
-  notify(r.data.existed ? `已更新收藏（${r.data.category}）` : `已保存到「${r.data.category}」`);
+  // 文章的分类是内部标识 articles，通知里改用规则标签（无则显示「文章」）
+  const label = r.data.category === 'articles' ? (r.data.tag || '文章') : r.data.category;
+  notify(r.data.existed ? `已更新收藏（${label}）` : `已保存到「${label}」`);
   return { ok: true, message: r.data.existed ? '已更新收藏' : '已保存' };
 }
 

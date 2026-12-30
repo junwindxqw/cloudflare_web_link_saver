@@ -375,6 +375,18 @@ button { font-family: inherit; }
   padding-left: 4px;
 }
 
+/* 网站主页面按分类分组：组头（分类名 + 总数）+ 组内磁贴网格 */
+.cat-group { margin: 4px 0 10px; }
+.cat-group .group-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 8px 0;
+}
+.cat-group .group-name { font-size: 14px; font-weight: 700; color: var(--text); }
+.cat-group .group-count { font-size: 12px; font-weight: 400; color: var(--faint); }
+.cat-group .site-grid { margin-top: 2px; }
+
 .item {
   display: flex;
   gap: 12px;
@@ -622,25 +634,36 @@ button { font-family: inherit; }
 .site-tile-link:hover { background: var(--primary-weak); text-decoration: none; }
 .site-tile .fav { width: 40px; height: 40px; border-radius: 10px; font-size: 17px; }
 .site-tile-name { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 磁贴上的标签 / 备注标记（点击可就地编辑），独立于链接避免嵌在 <a> 里 */
-.site-tile-note {
+/* 磁贴底部元信息行（分类角标 + 备注标记，点击可就地编辑）：预留底部空间避免遮挡域名 */
+.site-tile.has-meta .site-tile-link { padding-bottom: 28px; }
+.site-tile-meta {
   position: absolute;
-  right: 6px;
+  left: 8px;
+  right: 8px;
   bottom: 6px;
-  max-width: calc(100% - 12px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   font-size: 11px;
   line-height: 1;
+}
+.site-tile-cat,
+.site-tile-note {
   cursor: pointer;
   color: var(--primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.site-tile-cat { min-width: 0; flex: 0 1 auto; opacity: 0.85; }
+.site-tile-cat:hover { opacity: 1; text-decoration: underline; }
+.site-tile-note { flex-shrink: 0; }
 .site-tile-del { position: absolute; top: 3px; right: 3px; opacity: 0; background: var(--card); box-shadow: var(--shadow-card); }
 .site-tile:hover .site-tile-del, .site-tile-del:focus-visible { opacity: 1; }
 @media (hover: none) { .site-tile-del { opacity: 0.7; } }
-/* 磁贴内就地编辑备注时输入框占满磁贴宽度 */
-.site-tile .note-input { position: absolute; left: 6px; right: 6px; bottom: 6px; width: auto; }
+/* 磁贴内就地编辑时输入框覆盖底部元信息行 */
+.site-tile-meta .note-input { position: absolute; left: 0; right: 0; bottom: -2px; width: auto; }
 
 /* ---------- 图片视图：瀑布流 ---------- */
 /* 多列瀑布流：列宽优先（240px），桌面约 3 列，窄屏自动减少 */

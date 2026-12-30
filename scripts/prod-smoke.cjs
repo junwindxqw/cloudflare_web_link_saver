@@ -33,7 +33,7 @@ function check(name, cond, detail = '') {
   check('当前用户', me.status === 200 && me.data.email === EMAIL, JSON.stringify(me.data));
 
   const site = await req('POST', '/api/links', { token, body: { url: 'https://github.com/', title: 'GitHub' } });
-  check('保存网站 → 分类 github.com', site.status === 200 && site.data.type === 'site' && site.data.category === 'github.com', JSON.stringify(site.data));
+  check('保存网站 → 自动归类 技术社区', site.status === 200 && site.data.type === 'site' && site.data.category === '技术社区', JSON.stringify(site.data));
 
   const art = await req('POST', '/api/links', { token, body: { url: 'https://developers.cloudflare.com/d1/learn/database-faqs/', title: '' } });
   check('保存文章 → 文章分类 + 兜底标题（异步补全）', art.status === 200 && art.data.type === 'article' && art.data.category === 'articles' && art.data.title.length > 0, JSON.stringify(art.data));
@@ -42,7 +42,7 @@ function check(name, cond, detail = '') {
   check('列表可读', list.status === 200 && list.data.total >= 2, `total=${list.data.total}`);
 
   const ov = await req('GET', '/api/links/overview', { token });
-  check('分类归档', ov.status === 200 && ov.data.categories.some((c) => c.name === 'github.com') && ov.data.months.length >= 1, JSON.stringify(ov.data));
+  check('分类归档', ov.status === 200 && ov.data.categories.some((c) => c.name === '技术社区') && ov.data.months.length >= 1, JSON.stringify(ov.data));
 
   const ott = await req('POST', '/api/sso/ott', { token });
   const ex = await req('POST', '/api/sso/exchange', { body: { ott: ott.data.ott } });
